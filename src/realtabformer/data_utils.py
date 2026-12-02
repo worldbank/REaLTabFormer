@@ -161,14 +161,18 @@ def process_numeric_data(
     # Note that at this point, we should have casted int-like values to
     # pd.Int64Dtype but just to be very sure, let's do that again here.
     try:
-        series = series.astype(pd.Int64Dtype())
+        casted = series.astype(pd.Int64Dtype())
+        if not pd.api.types.is_float_dtype(series.dtype) or (
+            casted.dropna() == series.dropna()
+        ).all():
+            series = casted
     except TypeError:
         pass
     except ValueError:
         pass
 
     if series.dtype == pd.Int64Dtype():
-        series = series.astype(str)
+        series = series.astype(str).fillna("<NA>")
     else:
         # We convert float-like values to string with the specified
         # maximum precision.
@@ -180,7 +184,9 @@ def process_numeric_data(
         # the precision and not increase the precision.
         # So, we strip the right trailing zeros because the formatting
         # pads the series to the numeric_precision even when not needed.
-        series = series.map(lambda x: f"{x:.{numeric_precision}f}").str.rstrip("0")
+        series = series.map(
+            lambda x: "<NA>" if pd.isna(x) else f"{x:.{numeric_precision}f}"
+        ).str.rstrip("0")
 
     # Get the most significant digit
     if is_transform:
@@ -262,13 +268,12 @@ def process_datetime_data(
 
     # Convert to the numerical representation
     # of the datetime (UNIX timestamp)
-    series = series.astype("int64") / 1e9
+    if hasattr(series.dt, "as_unit"):
+        series = series.dt.as_unit("ns")
+    series = (series.astype("int64") // 1_000_000_000).astype("Int64")
 
     # Fill NA
     series.loc[null_idx] = pd.NA
-
-    # Cast as integer type
-    series = series.astype("Int64")
 
     # Take the mean value to re-align the data.
     # This will help reduce the scale of the numeric
@@ -277,7 +282,7 @@ def process_datetime_data(
     mean_date = None
 
     if transform_data is None:
-        mean_date = int(series.mean())
+        mean_date = 0 if series.dropna().empty else int(series.mean())
         series -= mean_date
     else:
         # The mean_date should have been
@@ -303,7 +308,7 @@ def process_datetime_data(
 
 def process_categorical_data(series: pd.Series) -> pd.Series:
     # Simply convert the categorical data to string.
-    return series.astype(str)
+    return series.astype(str).fillna("<NA>")
 
 
 def encode_partition_numeric_col(col, tr, col_zfill):
@@ -436,7 +441,11 @@ def process_data(
 
             if pd.api.types.is_numeric_dtype(df[c].dtype):
                 # Only cast if the column is explicitly numeric type.
-                df[c] = df[c].astype(pd.Int64Dtype())
+                casted = df[c].astype(pd.Int64Dtype())
+                if not pd.api.types.is_float_dtype(df[c].dtype) or (
+                    casted.dropna() == df[c].dropna()
+                ).all():
+                    df[c] = casted
         except TypeError:
             pass
         except ValueError:

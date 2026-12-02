@@ -2,6 +2,7 @@
 algorithms used for tabular and relational data generation.
 """
 import logging
+import re
 import warnings
 from typing import Any, Dict, List, Optional, Union
 
@@ -132,7 +133,7 @@ class REaLSampler:
                         # with NaN for casting to work.
                         series = series.replace("<NA>", "NaN")
 
-                    if series.dtype == "object":
+                    if pd.api.types.is_string_dtype(series.dtype):
                         # Explicitly unify the data type
                         # in case we have mixed types in the series.
                         series = series.astype(str)
@@ -182,6 +183,10 @@ class REaLSampler:
                 if series.dtype != d:
                     # To speed up a bit, only cast if the dtypes
                     # is not the same as the expected type.
+                    if pd.api.types.is_numeric_dtype(
+                        d
+                    ) and pd.api.types.is_string_dtype(series.dtype):
+                        series = series.replace("NaN", np.nan)
                     series = series.astype(d)
 
                 _synth_df.append(series)
@@ -296,7 +301,7 @@ class REaLSampler:
             # Aggregate the partitioned data for the actual column.
             group_series = synth_sample[c_group].sum(axis=1)
 
-            if group_series.dtype == "object":
+            if pd.api.types.is_string_dtype(group_series.dtype):
                 # This automatically casts into numeric type if all values are
                 # valid numbers.
                 group_series = group_series.str.lstrip("0")
@@ -306,21 +311,18 @@ class REaLSampler:
                 # TODO: review other use cases that this may not be correct.
                 # For example, zero may not be in the domain of the
                 # variable `CompetitionDistance` in the Rossmann dataset.
-                group_series[group_series == ""] = 0
+                group_series[group_series == ""] = "0"
 
-                # If the data is still an object type, try to fix potential
+                # If the data is still a string/object type, try to fix potential
                 # errors.
-                if group_series.dtype == "object":
+                if pd.api.types.is_string_dtype(group_series.dtype):
                     if is_numeric_col(col):
+                        group_series = group_series.apply(fix_multi_decimal)
                         try:
                             # This usually happens when the decimal point was generated
                             # multiple times in the value. This simply removes the succeeding
                             # occurence of the decimal point.
-                            group_series = (
-                                group_series.apply(fix_multi_decimal)
-                                .astype(float)
-                                .fillna(pd.NA)
-                            )
+                            group_series = group_series.astype(float).fillna(pd.NA)
                         except Exception:
                             pass
                     elif is_datetime_col(col):
@@ -328,10 +330,18 @@ class REaLSampler:
                         # by numbers. Just remove all non-numeric characters.
                         # This may introduce invalid values somehow, but validators
                         # can later be implemented to remove these.
-                        group_series = (
-                            group_series.str.replace("[^0-9]", "", regex=True)
-                            .map(lambda x: int(x) if x == x else None)
-                            .fillna(pd.NA)
+                        def _parse_dt_offset(val):
+                            if pd.isna(val) or str(val).startswith(NUMERIC_NA_TOKEN):
+                                return pd.NA
+                            cleaned = re.sub(r"(?!^-)[^0-9]", "", str(val))
+                            if cleaned in ("", "-"):
+                                return pd.NA
+                            return int(cleaned)
+
+                        group_series = pd.Series(
+                            [_parse_dt_offset(val) for val in group_series],
+                            index=group_series.index,
+                            dtype="Int64",
                         )
                     else:
                         raise ValueError(f"Unknown column dtype for {col}...")
@@ -339,7 +349,11 @@ class REaLSampler:
                 if is_numeric_col(col):
                     try:
                         # Try to force convert values to Int64Dtype
-                        group_series = group_series.astype(pd.Int64Dtype())
+                        casted = group_series.astype(pd.Int64Dtype())
+                        if not pd.api.types.is_float_dtype(group_series.dtype) or (
+                            casted.dropna() == group_series.dropna()
+                        ).all():
+                            group_series = casted
                     except TypeError:
                         pass
                     except ValueError:
