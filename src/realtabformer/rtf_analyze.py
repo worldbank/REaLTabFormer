@@ -196,7 +196,22 @@ class SyntheticDataBench:
         # Define a processing pipeline for the data
         index = data.index
         numeric_features = data.select_dtypes(include="number").columns
-        categorical_features = data.select_dtypes(include="object").columns
+        categorical_features = data.select_dtypes(exclude="number").columns
+
+        def _normalize_categorical(df: pd.DataFrame) -> pd.DataFrame:
+            if categorical_features.empty:
+                return df
+            df = df.copy()
+            for col in categorical_features:
+                s = df[col]
+                df[col] = pd.Series(
+                    [np.nan if pd.isna(v) else str(v) for v in s],
+                    index=s.index,
+                    dtype=object,
+                )
+            return df
+
+        data = _normalize_categorical(data)
 
         transformers = []
         column_names = []
@@ -239,7 +254,8 @@ class SyntheticDataBench:
             ),
         )
         if fillna:
-            payload["data"] = payload["data"].fillna(payload["data"].mean())
+            data_means = payload["data"].mean()
+            payload["data"] = payload["data"].fillna(data_means).fillna(0)
 
         if other is not None:
             transformed_other = []
@@ -251,7 +267,7 @@ class SyntheticDataBench:
 
             for _other in other:
                 index = _other.index
-                _other = preprocessor.transform(_other)
+                _other = preprocessor.transform(_normalize_categorical(_other))
 
                 _other = pd.DataFrame(
                     _other if isinstance(_other, np.ndarray) else _other.toarray(),
@@ -259,7 +275,11 @@ class SyntheticDataBench:
                     index=index,
                 )
                 if fillna:
-                    _other = _other.fillna(_other.mean())
+                    _other = (
+                        _other.fillna(_other.mean())
+                        .fillna(payload["data"].mean())
+                        .fillna(0)
+                    )
                 transformed_other.append(_other)
 
             payload["other"] = transformed_other[0] if is_df else transformed_other
@@ -519,8 +539,13 @@ class SyntheticDataBench:
         verbose: bool = False,
     ) -> float:
         object_dtypes = original.select_dtypes(exclude="number")
+        has_missing = (
+            original.isna().any().any()
+            or test.isna().any().any()
+            or synthetic.isna().any().any()
+        )
 
-        if not object_dtypes.empty or original.shape[1] >= max_col_nums:
+        if not object_dtypes.empty or original.shape[1] >= max_col_nums or has_missing:
             if verbose:
                 print("Transforming data with non-numeric values...")
             processed = SyntheticDataBench.preprocess_data(
