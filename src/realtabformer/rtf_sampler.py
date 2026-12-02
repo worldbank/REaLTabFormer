@@ -164,20 +164,6 @@ class REaLSampler:
                         # Temporarily set them to NaN, but we will remove these
                         # observations later.
                         series.loc[invalid_idx] = "NaN"
-                elif pd.api.types.is_object_dtype(d):
-                    # In case the values in this column is "integral"
-                    # but are cast as object in the real data, let's try
-                    # to convert them first to int before casting to the
-                    # correct object type.
-                    # Not doing this will incorrectly generate "float"-looking
-                    # data for object types, but are integral, in the
-                    # fb-comments dataset.
-                    try:
-                        series = series.astype(pd.Int64Dtype()).astype(str)
-                    except TypeError:
-                        pass
-                    except ValueError:
-                        pass
 
                 if series.dtype != d:
                     # To speed up a bit, only cast if the dtypes
