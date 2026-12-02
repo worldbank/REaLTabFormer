@@ -458,6 +458,8 @@ class REaLTabFormer:
             torch.manual_seed(self.random_state)
             torch.cuda.manual_seed_all(self.random_state)
 
+        self.experiment_id = f"id{int((time.time() * 10**10)):024}"
+
         if self.model_type == ModelType.tabular:
             if n_critic <= 0:
                 trainer = self._fit_tabular(df, device=device)
@@ -503,7 +505,6 @@ class REaLTabFormer:
             self._invalid_model_type(self.model_type)
 
         try:
-            self.experiment_id = f"id{int((time.time() * 10**10)):024}"
             torch.cuda.empty_cache()
 
             return trainer
@@ -542,6 +543,12 @@ class REaLTabFormer:
         gen_kwargs: Optional[Dict[str, Any]] = None,
     ) -> Trainer:
         assert gen_rounds >= 1
+
+        if gen_kwargs is None:
+            gen_kwargs = {}
+
+        if self.experiment_id is None:
+            self.experiment_id = f"id{int((time.time() * 10**10)):024}"
 
         _frac = min(frac, frac_max_data / len(df))
         if frac != _frac:
@@ -1449,6 +1456,7 @@ class REaLTabFormer:
         # Save attributes
         rtf_attrs = self.__dict__.copy()
         rtf_attrs.pop("model")
+        rtf_attrs.pop("dataset", None)
 
         # We don't need to store the `parent_config`
         # since a saved model should have the weights loaded from
@@ -1472,6 +1480,8 @@ class REaLTabFormer:
 
         rtf_attrs["checkpoints_dir"] = rtf_attrs["checkpoints_dir"].as_posix()
         rtf_attrs["samples_save_dir"] = rtf_attrs["samples_save_dir"].as_posix()
+        if isinstance(rtf_attrs.get("full_save_dir"), Path):
+            rtf_attrs["full_save_dir"] = rtf_attrs["full_save_dir"].as_posix()
 
         config_file.write_text(json.dumps(rtf_attrs))
 
@@ -1539,7 +1549,7 @@ class REaLTabFormer:
             elif k == "relational_config":
                 v = EncoderDecoderConfig.from_dict(v)
 
-            elif k in ["checkpoints_dir", "samples_save_dir"]:
+            elif k in ["checkpoints_dir", "samples_save_dir", "full_save_dir"]:
                 v = Path(v)
 
             elif k == "vocab":
